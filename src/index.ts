@@ -2,19 +2,28 @@
 
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
   Tool,
 } from "@modelcontextprotocol/sdk/types.js";
 import axios, { AxiosInstance } from "axios";
+import { createServer as createHttpServer } from "node:http";
 
 // Etsy API configuration
 const ETSY_API_BASE = "https://openapi.etsy.com/v3";
 const API_KEY = process.env.ETSY_API_KEY;
+const SHARED_SECRET = process.env.ETSY_SHARED_SECRET;
 
 if (!API_KEY) {
   console.error("Error: ETSY_API_KEY environment variable is required");
+  process.exit(1);
+}
+
+// Since February 2026 Etsy rejects requests whose x-api-key is not "keystring:shared_secret".
+if (!SHARED_SECRET) {
+  console.error("Error: ETSY_SHARED_SECRET environment variable is required");
   process.exit(1);
 }
 
@@ -22,7 +31,7 @@ if (!API_KEY) {
 const etsyClient: AxiosInstance = axios.create({
   baseURL: ETSY_API_BASE,
   headers: {
-    "x-api-key": API_KEY,
+    "x-api-key": `${API_KEY}:${SHARED_SECRET}`,
   },
 });
 
@@ -430,7 +439,8 @@ async function getShopReviews(args: any) {
   };
 }
 
-// Create and configure MCP server
+// Create and configure an MCP server. HTTP mode is stateless and builds one per request.
+function buildServer(): Server {
 const server = new Server(
   {
     name: "etsy-mcp-server",
@@ -479,10 +489,64 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   }
 });
 
+return server;
+}
+
+// Streamable HTTP, stateless: no session IDs, so any request can be served by a fresh process (e.g. after scale to zero).
+// MCP is served at /mcp; /healthz answers without calling Etsy. There is no caller authentication.
+async function startHttp(port: number) {
+  const httpServer = createHttpServer(async (req, res) => {
+    const path = (req.url ?? "").split("?")[0];
+
+    if (path === "/healthz") {
+      res.writeHead(200, { "Content-Type": "text/plain" }).end("ok");
+      return;
+    }
+
+    if (path !== "/mcp") {
+      res.writeHead(404, { "Content-Type": "text/plain" }).end("Not found");
+      return;
+    }
+
+    if (req.method !== "POST") {
+      // Stateless mode has no server-initiated stream (GET) or session to end (DELETE).
+      res
+        .writeHead(405, { "Content-Type": "application/json", Allow: "POST" })
+        .end(JSON.stringify({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed." }, id: null }));
+      return;
+    }
+
+    const server = buildServer();
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+    res.on("close", () => {
+      transport.close();
+      server.close();
+    });
+    await server.connect(transport);
+    await transport.handleRequest(req, res);
+  });
+
+  httpServer.listen(port, () => {
+    console.error(`Etsy MCP Server running on streamable HTTP at :${port}/mcp`);
+  });
+}
+
 // Start server
 async function main() {
+  const mode = process.env.TRANSPORT ?? "stdio";
+
+  if (mode === "http") {
+    const port = Number(process.env.PORT ?? "3000");
+    await startHttp(port);
+    return;
+  }
+
+  if (mode !== "stdio") {
+    throw new Error(`Unknown TRANSPORT "${mode}": use "stdio" or "http"`);
+  }
+
   const transport = new StdioServerTransport();
-  await server.connect(transport);
+  await buildServer().connect(transport);
   console.error("Etsy MCP Server running on stdio");
 }
 

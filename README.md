@@ -1,5 +1,11 @@
 # Etsy MCP Server
 
+> **Fork of [administrativetrick/etsy-mcp-server](https://github.com/administrativetrick/etsy-mcp-server).** Changes:
+>
+> - **Shared secret:** `ETSY_SHARED_SECRET` is required alongside `ETSY_API_KEY`. Requests send `x-api-key: <keystring>:<shared secret>`, which Etsy has required since February 2026.
+> - **Streamable HTTP:** `TRANSPORT=http` (default `stdio`) serves stateless streamable HTTP on `PORT` (default `3000`): MCP at `POST /mcp`, liveness at `GET /healthz`. There is no caller authentication, so run it only where untrusted clients cannot reach it.
+> - **Image:** `.github/workflows/dockerhub.yml` builds a multi-arch image (`linux/amd64`, `linux/arm64`) and pushes it to Docker Hub as `wilkobets/etsy-mcp` on every push to `main`. It needs the repository secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`.
+
 A Model Context Protocol (MCP) server that provides integration with the Etsy API v3. This server enables AI assistants to search for products, get shop information, retrieve listing details, and more on Etsy.
 
 ## Features
@@ -58,7 +64,8 @@ Add the following to your Claude Desktop configuration file:
       "command": "npx",
       "args": ["-y", "etsy-mcp-server"],
       "env": {
-        "ETSY_API_KEY": "your_etsy_api_key_here"
+        "ETSY_API_KEY": "your_etsy_api_key_here",
+        "ETSY_SHARED_SECRET": "your_etsy_shared_secret_here"
       }
     }
   }
@@ -74,7 +81,8 @@ Or if installed from source:
       "command": "node",
       "args": ["/path/to/etsy-mcp-server/build/index.js"],
       "env": {
-        "ETSY_API_KEY": "your_etsy_api_key_here"
+        "ETSY_API_KEY": "your_etsy_api_key_here",
+        "ETSY_SHARED_SECRET": "your_etsy_shared_secret_here"
       }
     }
   }
@@ -87,6 +95,7 @@ Alternatively, you can set the API key as an environment variable:
 
 ```bash
 export ETSY_API_KEY=your_etsy_api_key_here
+export ETSY_SHARED_SECRET=your_etsy_shared_secret_here
 ```
 
 ## Available Tools
