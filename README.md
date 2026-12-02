@@ -4,6 +4,8 @@
 >
 > - **Shared secret:** `ETSY_SHARED_SECRET` is required alongside `ETSY_API_KEY`. Requests send `x-api-key: <keystring>:<shared secret>`, which Etsy has required since February 2026.
 > - **Streamable HTTP:** `TRANSPORT=http` (default `stdio`) serves stateless streamable HTTP on `PORT` (default `3000`): MCP at `POST /mcp`, liveness at `GET /healthz`. There is no caller authentication, so run it only where untrusted clients cannot reach it.
+> - **Tools fixed for the public API:** `get_shop_by_name` is now `get_shop`, taking `shop_id` or an exact `shop_name` (Etsy's `/shops/{id}` accepts only a numeric ID). `get_shop_listings` uses the public `/shops/{id}/listings/active` (the old path needs OAuth). `get_trending_listings` is removed: the v3 API has no trending endpoint.
+> - **Demand fields:** listings also return `num_favorers` and `views`; shops return `transaction_sold_count`, `review_count`, `review_average` and `num_favorers`, passed through as Etsy returns them.
 > - **Image:** `.github/workflows/dockerhub.yml` builds a multi-arch image (`linux/amd64`, `linux/arm64`) and pushes it to Docker Hub as `wilkobets/etsy-mcp` on every push to `main`. It needs the repository secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`.
 
 A Model Context Protocol (MCP) server that provides integration with the Etsy API v3. This server enables AI assistants to search for products, get shop information, retrieve listing details, and more on Etsy.
@@ -13,7 +15,6 @@ A Model Context Protocol (MCP) server that provides integration with the Etsy AP
 - 🔍 **Search Listings**: Search for active products on Etsy with filters
 - 🏪 **Shop Information**: Get detailed shop data and reviews
 - 📦 **Listing Details**: Retrieve comprehensive product information with images
-- 🔥 **Trending Products**: Discover what's currently popular on Etsy
 - ⭐ **Reviews**: Access shop reviews and ratings
 - 📊 **Pagination Support**: Handle large result sets efficiently
 
@@ -131,12 +132,13 @@ Get detailed information about a specific listing.
 Get details for Etsy listing ID 1234567890
 ```
 
-### get_shop_by_name
+### get_shop
 
-Retrieve information about a shop by its name.
+Retrieve a shop, including its sales and review counts, by ID or exact name.
 
-**Parameters:**
-- `shop_name` (required): Shop name/slug
+**Parameters (give one):**
+- `shop_id`: Numeric shop ID, as returned on listings
+- `shop_name`: Exact shop name, as in `etsy.com/shop/<name>`
 
 **Example:**
 ```
@@ -171,19 +173,6 @@ Search for shops by name.
 **Example:**
 ```
 Search for Etsy shops with "pottery" in their name
-```
-
-### get_trending_listings
-
-Get currently trending listings on Etsy.
-
-**Parameters:**
-- `limit` (optional): Number of results (1-100, default: 25)
-- `offset` (optional): Pagination offset
-
-**Example:**
-```
-Show me trending items on Etsy
 ```
 
 ### get_shop_reviews

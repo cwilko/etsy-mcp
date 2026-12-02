@@ -106,17 +106,21 @@ const TOOLS: Tool[] = [
     },
   },
   {
-    name: "get_shop_by_name",
-    description: "Get information about an Etsy shop by its shop name.",
+    name: "get_shop",
+    description:
+      "Get an Etsy shop, including its sales and review counts, by shop_id (as returned on listings) or by exact shop_name. Give one of the two.",
     inputSchema: {
       type: "object",
       properties: {
+        shop_id: {
+          type: "number",
+          description: "The numeric ID of the shop",
+        },
         shop_name: {
           type: "string",
-          description: "The name/slug of the shop",
+          description: "The exact name of the shop, as in etsy.com/shop/<name>",
         },
       },
-      required: ["shop_name"],
     },
   },
   {
@@ -180,27 +184,6 @@ const TOOLS: Tool[] = [
     },
   },
   {
-    name: "get_trending_listings",
-    description:
-      "Get trending listings on Etsy. Returns currently popular items.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        limit: {
-          type: "number",
-          description: "Number of results to return (1-100, default: 25)",
-          minimum: 1,
-          maximum: 100,
-        },
-        offset: {
-          type: "number",
-          description: "Pagination offset (default: 0)",
-          minimum: 0,
-        },
-      },
-    },
-  },
-  {
     name: "get_shop_reviews",
     description: "Get reviews for a specific Etsy shop.",
     inputSchema: {
@@ -235,6 +218,48 @@ const TOOLS: Tool[] = [
   },
 ];
 
+// Demand signals are passed through exactly as Etsy returns them; a field Etsy omits stays absent.
+function formatPrice(listing: any) {
+  return listing.price?.amount
+    ? `${listing.price.amount / listing.price.divisor} ${listing.price.currency_code}`
+    : "N/A";
+}
+
+function mapListing(listing: any) {
+  return {
+    listing_id: listing.listing_id,
+    title: listing.title,
+    description: listing.description,
+    price: formatPrice(listing),
+    url: listing.url,
+    shop_id: listing.shop_id,
+    quantity: listing.quantity,
+    state: listing.state,
+    created: listing.created_timestamp,
+    updated: listing.updated_timestamp,
+    tags: listing.tags,
+    num_favorers: listing.num_favorers,
+    views: listing.views,
+  };
+}
+
+function mapShop(shop: any) {
+  return {
+    shop_id: shop.shop_id,
+    shop_name: shop.shop_name,
+    title: shop.title,
+    url: shop.url,
+    currency_code: shop.currency_code,
+    is_vacation: shop.is_vacation,
+    created_timestamp: shop.created_timestamp,
+    listing_active_count: shop.listing_active_count,
+    transaction_sold_count: shop.transaction_sold_count,
+    review_count: shop.review_count,
+    review_average: shop.review_average,
+    num_favorers: shop.num_favorers,
+  };
+}
+
 // Tool handlers
 async function searchListings(args: any) {
   const params: any = {
@@ -254,21 +279,7 @@ async function searchListings(args: any) {
 
   return {
     count: response.data.count,
-    results: response.data.results.map((listing: any) => ({
-      listing_id: listing.listing_id,
-      title: listing.title,
-      description: listing.description,
-      price: listing.price?.amount
-        ? `${listing.price.amount / listing.price.divisor} ${listing.price.currency_code}`
-        : "N/A",
-      url: listing.url,
-      shop_id: listing.shop_id,
-      quantity: listing.quantity,
-      state: listing.state,
-      created: listing.created_timestamp,
-      updated: listing.updated_timestamp,
-      tags: listing.tags,
-    })),
+    results: response.data.results.map(mapListing),
   };
 }
 
@@ -283,84 +294,65 @@ async function getListingDetails(args: any) {
 
   const listing = response.data;
   return {
-    listing_id: listing.listing_id,
-    title: listing.title,
-    description: listing.description,
-    price: listing.price?.amount
-      ? `${listing.price.amount / listing.price.divisor} ${listing.price.currency_code}`
-      : "N/A",
-    url: listing.url,
-    shop_id: listing.shop_id,
-    quantity: listing.quantity,
-    state: listing.state,
-    created: listing.created_timestamp,
-    updated: listing.updated_timestamp,
-    tags: listing.tags,
+    ...mapListing(listing),
     materials: listing.materials,
     shipping_profile_id: listing.shipping_profile_id,
-    shop: listing.Shop,
-    images: listing.Images?.map((img: any) => ({
+    shop: listing.shop ? mapShop(listing.shop) : undefined,
+    images: listing.images?.map((img: any) => ({
       url_570xN: img.url_570xN,
       url_fullxfull: img.url_fullxfull,
       listing_image_id: img.listing_image_id,
     })),
-    videos: listing.Videos,
-    inventory: listing.Inventory,
+    videos: listing.videos,
+    inventory: listing.inventory,
   };
 }
 
-async function getShopByName(args: any) {
-  const response = await etsyClient.get(
-    `/application/shops/${args.shop_name}`
+// Etsy's getShop takes only a numeric ID, so a name is resolved through findShops and must match exactly.
+async function getShop(args: any) {
+  if (args.shop_id) {
+    const response = await etsyClient.get(`/application/shops/${args.shop_id}`);
+    return { ...mapShop(response.data), announcement: response.data.announcement };
+  }
+
+  if (!args.shop_name) {
+    throw new Error("Give shop_id or shop_name");
+  }
+
+  const response = await etsyClient.get("/application/shops", {
+    params: { shop_name: args.shop_name, limit: 100 },
+  });
+  const wanted = String(args.shop_name).toLowerCase();
+  const shop = response.data.results.find(
+    (s: any) => String(s.shop_name).toLowerCase() === wanted
   );
-
-  const shop = response.data;
-  return {
-    shop_id: shop.shop_id,
-    shop_name: shop.shop_name,
-    title: shop.title,
-    announcement: shop.announcement,
-    currency_code: shop.currency_code,
-    is_vacation: shop.is_vacation,
-    vacation_message: shop.vacation_message,
-    sale_message: shop.sale_message,
-    digital_sale_message: shop.digital_sale_message,
-    create_date: shop.create_date,
-    created_timestamp: shop.created_timestamp,
-    listing_active_count: shop.listing_active_count,
-    url: shop.url,
-  };
+  if (!shop) {
+    const names = response.data.results.slice(0, 10).map((s: any) => s.shop_name);
+    throw new Error(
+      `No shop named exactly "${args.shop_name}". Closest names: ${names.join(", ") || "none"}`
+    );
+  }
+  return getShop({ shop_id: shop.shop_id });
 }
 
+// The public endpoint is /listings/active; /shops/{id}/listings needs an OAuth token with listings_r.
 async function getShopListings(args: any) {
   const params: any = {
     limit: args.limit || 25,
     offset: args.offset || 0,
-    state: "active",
   };
 
   if (args.sort_on) params.sort_on = args.sort_on;
   if (args.sort_order) params.sort_order = args.sort_order;
 
   const response = await etsyClient.get(
-    `/application/shops/${args.shop_id}/listings`,
+    `/application/shops/${args.shop_id}/listings/active`,
     { params }
   );
 
   return {
     count: response.data.count,
-    results: response.data.results.map((listing: any) => ({
-      listing_id: listing.listing_id,
-      title: listing.title,
-      description: listing.description,
-      price: listing.price?.amount
-        ? `${listing.price.amount / listing.price.divisor} ${listing.price.currency_code}`
-        : "N/A",
-      url: listing.url,
-      quantity: listing.quantity,
-      state: listing.state,
-      tags: listing.tags,
-    })),
+    results: response.data.results.map(mapListing),
   };
 }
 
@@ -375,40 +367,7 @@ async function searchShops(args: any) {
 
   return {
     count: response.data.count,
-    results: response.data.results.map((shop: any) => ({
-      shop_id: shop.shop_id,
-      shop_name: shop.shop_name,
-      title: shop.title,
-      url: shop.url,
-      listing_active_count: shop.listing_active_count,
-      currency_code: shop.currency_code,
-      is_vacation: shop.is_vacation,
-    })),
-  };
-}
-
-async function getTrendingListings(args: any) {
-  const params: any = {
-    limit: args.limit || 25,
-    offset: args.offset || 0,
-  };
-
-  const response = await etsyClient.get("/application/listings/trending", {
-    params,
-  });
-
-  return {
-    count: response.data.count,
-    results: response.data.results.map((listing: any) => ({
-      listing_id: listing.listing_id,
-      title: listing.title,
-      price: listing.price?.amount
-        ? `${listing.price.amount / listing.price.divisor} ${listing.price.currency_code}`
-        : "N/A",
-      url: listing.url,
-      shop_id: listing.shop_id,
-      tags: listing.tags,
-    })),
+    results: response.data.results.map(mapShop),
   };
 }
 
@@ -467,14 +426,12 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         return { content: [{ type: "text", text: JSON.stringify(await searchListings(args), null, 2) }] };
       case "get_listing_details":
         return { content: [{ type: "text", text: JSON.stringify(await getListingDetails(args), null, 2) }] };
-      case "get_shop_by_name":
-        return { content: [{ type: "text", text: JSON.stringify(await getShopByName(args), null, 2) }] };
+      case "get_shop":
+        return { content: [{ type: "text", text: JSON.stringify(await getShop(args), null, 2) }] };
       case "get_shop_listings":
         return { content: [{ type: "text", text: JSON.stringify(await getShopListings(args), null, 2) }] };
       case "search_shops":
         return { content: [{ type: "text", text: JSON.stringify(await searchShops(args), null, 2) }] };
-      case "get_trending_listings":
-        return { content: [{ type: "text", text: JSON.stringify(await getTrendingListings(args), null, 2) }] };
       case "get_shop_reviews":
         return { content: [{ type: "text", text: JSON.stringify(await getShopReviews(args), null, 2) }] };
       default:
